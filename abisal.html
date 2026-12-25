@@ -214,6 +214,8 @@ class Cable{ // un canal directo con otro móvil
   async oferta(){await this.pc.setLocalDescription(await this.pc.createOffer());return this.junta()}
   async contesta(o){await this.pc.setRemoteDescription(estira(o));await this.pc.setLocalDescription(await this.pc.createAnswer());return this.junta()}
   acepta(a){return this.pc.setRemoteDescription(estira(a))}}
+// el servidor público de PeerJS valida la forma del mensaje: hay que enviarlo como lo hace su librería
+const sobre=(d,cid)=>({sdp:estira(d),type:'data',connectionId:cid,metadata:{},label:cid,reliable:true,serialization:'json'}),abre=p=>aprieta(p.sdp);
 class Senal{constructor(id,tok){this.id=id;this.tok=tok;this.fin=false}
   abre(){return new Promise((ok,no)=>{let ws,dn=0;const mal=e=>{if(!dn){dn=1;clearTimeout(t);no(e)}},t=setTimeout(()=>{mal('tiempo');try{ws.close()}catch(e){}},9000);try{ws=new WebSocket(SENAL+'&id='+encodeURIComponent(this.id)+'&token='+this.tok+'&version=1.5.5')}catch(e){return mal('red')}this.ws=ws;
     ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}if(m.type==='OPEN'){dn=1;clearTimeout(t);clearInterval(this.hb);this.hb=setInterval(()=>this.pon('HEARTBEAT'),5000);ok()}else if(m.type==='ID-TAKEN')mal('ocupado');else if(m.type==='ERROR')mal('error');else if(this.onmsg)this.onmsg(m)};
@@ -226,7 +228,7 @@ let YO=LS.g('id');if(!YO){YO=azar(12);LS.s('id',YO)}
 let modo='',HO=null,V=null,Vant=null,sel=null,cab=null; // HO: datos del anfitrión; cab: cable del invitado
 const nombre=()=>($('#nom').value.trim()||'Buzo').slice(0,12);
 function guarda(){if(HO)LS.s('partida',{modo,code:HO.code,tok:HO.tok,seats:HO.seats.map(s=>({id:s.id,name:s.name,bot:s.bot})),gifts:HO.gifts,S:HO.S})}
-function creaHO(m,seats){modo=m;HO={code:'',tok:azar(10),seats,gifts:LS.g('gifts',0),S:null,sg:null,red:'',tb:0}}
+function creaHO(m,seats){modo=m;HO={code:'',tok:azar(10),seats,gifts:LS.g('gifts',0),S:null,sg:null,red:'',tb:0,ab:0,yendo:0}}
 const enLinea=()=>HO.seats.map(s=>s.bot||!s.id||s.id===YO||s.cb?1:0);
 function reparte(){if(!HO)return;guarda();
   HO.seats.forEach((s,i)=>{if(!s.cb)return;s.cb.send(HO.S?{t:'st',v:vista(HO.S,i,enLinea())}:{t:'lob',seats:HO.seats.map(x=>({name:x.name,bot:x.bot})),on:enLinea(),me:i,gifts:HO.gifts,code:HO.code})});
@@ -246,10 +248,11 @@ function atiende(cb,fijo){ // cable abierto o por abrir: espera el saludo
     else if(m.t==='act'&&s&&HO.S){const e=juega(HO.S,HO.seats.indexOf(s),m.a&&typeof m.a==='object'?m.a:{});if(e)cb.send({t:'err',m:e});reparte()}
     else if(m.t==='bye'&&s&&!HO.S){HO.seats.splice(HO.seats.indexOf(s),1);cb.onclose=null;cb.close();reparte()}};
   cb.onclose=()=>{if(s&&s.cb===cb&&HO){s.cb=null;reparte()}}}
-async function abreSala(){const H=HO;H.red='Abriendo la sala…';pintaLobby();for(let i=0;i<4;i++){if(!H.code)H.code=Array.from({length:4},()=>'ACDEFHJKLMNPRTUVXY'[Math.random()*18|0]).join('');const s=new Senal(PRE+H.code,H.tok);
-    try{await s.abre();if(HO!==H){s.cierra();return}H.sg=s;H.red='';s.onmsg=async m=>{if(m.type==='OFFER'&&m.src&&HO===H){const cb=new Cable(true);atiende(cb);try{s.pon('ANSWER',m.src,await cb.contesta(m.payload))}catch(e){cb.close()}}};
+async function abreSala(){const H=HO;if(!H||H.yendo)return;H.yendo=1;try{await abreSala2(H)}finally{H.yendo=0}}
+async function abreSala2(H){H.red='Abriendo la sala…';pintaLobby();for(let i=0;i<4;i++){if(!H.code)H.code=Array.from({length:4},()=>'ACDEFHJKLMNPRTUVXY'[Math.random()*18|0]).join('');const s=new Senal(PRE+H.code,H.tok);
+    try{await s.abre();if(HO!==H){s.cierra();return}H.sg=s;H.red='';H.ab=1;s.onmsg=async m=>{if(m.type==='OFFER'&&m.src&&HO===H){const cb=new Cable(true);atiende(cb);try{s.pon('ANSWER',m.src,sobre(await cb.contesta(abre(m.payload)),m.payload.connectionId))}catch(e){cb.close()}}};
       s.oncae=()=>{if(HO===H){H.sg=null;H.red='Recuperando la sala…';if(!H.S)pintaLobby();setTimeout(()=>HO===H&&!H.sg&&abreSala(),3000)}};reparte();return}
-    catch(e){if(e==='ocupado'&&!H.S){H.code='';continue}break}}
+    catch(e){if(e==='ocupado'&&!H.S&&!H.ab){H.code='';continue}break}}
   if(HO!==H)return;H.red='No hay servidor de salas (¿sin internet?). Podéis conectar por QR.';if(!H.S)pintaLobby();setTimeout(()=>HO===H&&!H.sg&&abreSala(),15000)}
 function pintaLobby(){show('lobby');const L=$('#lob');L.innerHTML='';const url=/^https?:/.test(location.protocol)?location.href.split('#')[0]+'#'+HO.code:'';
   L.append(h('h2','','Sala'));if(HO.sg){L.append(h('div','sala',HO.code));if(url){L.append(qr(url),h('p','est','Escanead esto con la cámara, o abrid el juego y escribid el código.'))}else L.append(h('p','est','Abrid este mismo archivo en los otros móviles, pulsad «Unirme» y escribid el código.'))}
@@ -268,9 +271,10 @@ function saluda(){cab.send({t:'hi',id:YO,name:nombre()})}
 function enchufa(cb){cb.onmsg=m=>{if(m.t==='lob'){V=Vant=null;espera(m);Gu&&(Gu.dentro=1,Gu.pt=0)}else if(m.t==='st'){if(Gu){Gu.dentro=1;Gu.pt=0}if(m.v.k===0&&(!V||V.k>0)){Vant=V=null;cierraHojas()}ponV(m.v);despierto()}else if(m.t==='err')avis(m.m);else if(m.t==='no'){Gu=null;avis(m.m);cb.onclose=null;cb.close();cab=null;LS.s('sala',null);inicio()}};
   cb.onclose=()=>{if(cab!==cb)return;cab=null;if(!Gu)return;avis('Se ha cortado. Reconectando');if(V)pinta();if(Gu.code)setTimeout(reint,1500);else if(!V)inicio();else reQR()};}
 function reQR(){const H=hoja('Se ha cortado la conexión');H.append(h('p','','Pide al anfitrión que abra «Menú», «Reconectar por QR», y escanea su código. Conservas tu mano.'),h('button','b p','Escanear QR',()=>escanea(leido)))}
-async function entra(code){modo='inv';Gu={code,pt:Gu&&Gu.code===code?Gu.pt:0};const G=Gu;LS.s('sala',code);if(!V)msgLobby('Buscando la sala '+code+'…');const s=new Senal(PRE+'j-'+azar(10),azar(8));G.sg=s;let cb;
-  try{await s.abre();cb=new Cable(true);const o=await cb.oferta();if(Gu!==G)throw 0;await new Promise((ok,no)=>{const t=setTimeout(()=>no('sala'),16000);cb.onopen=()=>{clearTimeout(t);ok()};s.onmsg=m=>{if(m.type==='ANSWER')cb.acepta(m.payload).then(()=>G.ans=1,no);else if(m.type==='EXPIRE'||m.type==='LEAVE'&&!G.ans)no('sala')};s.pon('OFFER',PRE+code,o)});s.cierra();if(Gu!==G){cb.close();return}cab=cb;enchufa(cb);saluda();if(V)pinta()}
-  catch(e){s.cierra();cb&&cb.close();if(Gu!==G)return;if(V||G.pt>0){G.pt++;setTimeout(reint,2500);return}Gu=null;V?0:inicio();avis(e==='sala'?(G.ans?'La sala existe, pero no hay camino directo. Probad en la misma wifi.':'No encuentro esa sala. Revisa el código.'):'Sin servidor de salas. Probad por QR.')}}
+async function entra(code){modo='inv';Gu={code,pt:Gu&&Gu.code===code?Gu.pt:0,int:Gu&&Gu.code===code?Gu.int||0:0};const G=Gu;LS.s('sala',code);if(!V)msgLobby('Buscando la sala '+code+'…');const s=new Senal(PRE+'j-'+azar(10),azar(8));G.sg=s;let cb;
+  try{await s.abre();cb=new Cable(true);const o=await cb.oferta();if(Gu!==G)throw 0;await new Promise((ok,no)=>{const t=setTimeout(()=>no('sala'),16000);cb.onopen=()=>{clearTimeout(t);ok()};s.onmsg=m=>{if(m.type==='ANSWER'){G.ans=1;cb.acepta(abre(m.payload)).catch(no)}else if(m.type==='EXPIRE'||m.type==='LEAVE'&&!G.ans)no('sala')};s.pon('OFFER',PRE+code,sobre(o,'dc_'+azar(12)))});s.cierra();if(Gu!==G){cb.close();return}cab=cb;enchufa(cb);saluda();if(V)pinta()}
+  catch(e){s.cierra();cb&&cb.close();if(Gu!==G)return;if(e==='sala'&&!V&&!G.pt&&G.int<3){G.int++;msgLobby('Buscando la sala '+code+'… El anfitrión tiene que tener el juego abierto en pantalla.');setTimeout(()=>Gu===G&&entra(code),1500);return}
+    if(V||G.pt>0){G.pt++;setTimeout(reint,2500);return}Gu=null;V?0:inicio();avis(e==='sala'?(G.ans?'La sala existe, pero no hay camino directo. Probad en la misma wifi.':'No encuentro esa sala. Revisa el código.'):'Sin servidor de salas. Probad por QR.')}}
 function reint(){if(Gu&&Gu.code&&!cab)entra(Gu.code)}
 function leido(x){let m;if((m=x.match(/#([A-Za-z]{4})$/))||(m=x.match(/^([A-Za-z]{4})$/))){cierraHojas();entra(m[1].toUpperCase());return true}
   if(/^AB1/.test(x)){let o;try{o=JSON.parse(un64(x.slice(3)))}catch(e){return false}if(o[0]!=='o')return false;modo='inv';Gu={};const cb=new Cable(false);cierraHojas();const H=hoja('Enseña este QR',()=>{if(!cb.ok){cb.close();if(!V)Gu=null}});const z=h('div');z.append(h('p','est','Preparando…'));H.append(z);
@@ -385,7 +389,8 @@ $('#crear').onclick=conNombre(()=>{creaHO('sala',[{name:nombre(),id:YO}]);abreSa
 $('#unir').onclick=conNombre(()=>{const H=hoja('Unirme');const i=h('input');i.type='text';i.id='cod';i.maxLength=4;i.autocomplete='off';i.setAttribute('autocapitalize','characters');i.setAttribute('aria-label','Código de la sala');const go=()=>{const c=i.value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(c))return avis('El código son 4 letras');cierraHojas();entra(c)};i.onkeydown=e=>e.key==='Enter'&&go();H.append(h('p','','Escribe las cuatro letras de la sala.'),i,h('button','b p','Entrar',go),h('p','est','¿Sin internet? Escanea el QR que enseña el anfitrión en «Conectar por QR».'),h('button','b s','Escanear QR',()=>escanea(leido)));i.focus()});
 $('#uno').onclick=()=>local('uno');$('#robots').onclick=()=>local('robots');$('#reglas').onclick=reglas;$('#son').onclick=()=>{mudo=mudo?0:1;LS.s('mudo',mudo);inicio();pip(2)};$('#bdes').onclick=mesa;$('#bmen').onclick=menu;
 addEventListener('resize',()=>{mide();if(V&&!$('#juego').hidden)grietas(V.cr)});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&V){despierto();if(cab)cab.vis=Date.now();reint()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&HO&&modo==='sala'&&(!HO.sg||HO.sg.ws.readyState!==1)){if(HO.sg){HO.sg.oncae=null;HO.sg.cierra();HO.sg=null}abreSala()}
+  if(!document.hidden&&V){despierto();if(cab)cab.vis=Date.now();reint()}});
 mide();inicio();requestAnimationFrame(mar);
 if(document.fonts&&document.fonts.load)document.fonts.load('88px "Yeseva One"').then(()=>{carta.length=0;if(V)pinta()});
 {const m=location.hash.match(/^#([A-Za-z]{4})$/);if(m){const c=m[1].toUpperCase(),p=LS.g('partida');try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}if(!(p&&p.code===c)){if($('#nom').value.trim())entra(c);else{LS.s('sala',c);inicio();$('#volver').textContent='Entrar en la sala '+c;$('#volver').onclick=conNombre(()=>entra(c));$('#nom').focus()}}}}
